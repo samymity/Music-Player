@@ -51,6 +51,11 @@
   .sheetBox h3{margin:0 0 12px}
   label.check{display:flex;align-items:center;gap:10px;padding:10px 4px;border-bottom:1px solid var(--card2)}
   label.check input{width:20px;height:20px;accent-color:var(--accent)}
+  .card{background:var(--card);border-radius:14px;padding:14px;margin-bottom:12px}
+  .card h3{margin:0 0 6px;font-size:16px}
+  .card p{margin:4px 0 10px;color:var(--muted);font-size:14px;line-height:1.45}
+  .card .btn{width:100%}
+  .ok{color:#6ee7a8;font-weight:600}
   #toast{position:fixed;left:50%;bottom:170px;transform:translateX(-50%);background:var(--card2);padding:10px 16px;border-radius:20px;font-size:14px;display:none;z-index:30}
 </style>
 </head>
@@ -60,6 +65,7 @@
   <div class="tabs">
     <button class="tab on" data-tab="library">All Songs</button>
     <button class="tab" data-tab="groups">Groups</button>
+    <button class="tab" data-tab="settings">Settings</button>
   </div>
 </header>
 
@@ -135,6 +141,7 @@ function render(){
   document.querySelectorAll('.tab').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
   const v = $('view');
   if(tab === 'library') v.innerHTML = libraryHTML();
+  else if(tab === 'settings'){ v.innerHTML = settingsHTML(); fillStorage(); }
   else if(openGroupId) v.innerHTML = groupDetailHTML();
   else v.innerHTML = groupsHTML();
 }
@@ -171,6 +178,39 @@ function groupDetailHTML(){
     <div class="row"><button class="btn" id="renameGroupBtn">Rename</button><button class="btn danger" id="deleteGroupBtn">Delete group</button></div>
     <ul>${list.map(s => songRow(s, {ctx:'group'})).join('')}</ul>
     ${list.length ? '' : '<div class="empty">This group is empty.<br>Tap <b>Add / remove songs</b>.</div>'}`;
+}
+
+// ---------- Settings ----------
+let installPrompt = null;
+const isStandalone = () => window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent);
+window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installPrompt = e; if(tab === 'settings') render(); });
+window.addEventListener('appinstalled', () => { installPrompt = null; toast('App installed'); if(tab === 'settings') render(); });
+function installCard(){
+  if(isStandalone()) return `<div class="card"><h3>Install app</h3><p class="ok">✓ Installed. You're using the app.</p></div>`;
+  if(installPrompt) return `<div class="card"><h3>Install app</h3><p>Add My Music to your home screen. It opens full screen, like a normal app.</p><button class="btn primary" id="installBtn">⬇ Install on this phone</button></div>`;
+  if(isIOS) return `<div class="card"><h3>Install app</h3><p>On iPhone: tap the <b>Share</b> button in Safari, then <b>Add to Home Screen</b>.</p></div>`;
+  return `<div class="card"><h3>Install app</h3><p>If no install button shows here, open this page in <b>Chrome</b>, tap <b>⋮</b>, then <b>Install app</b> (or <b>Add to Home screen</b>). If it's already installed, open it from your home screen.</p></div>`;
+}
+function settingsHTML(){
+  return installCard() + `
+    <div class="card"><h3>Storage</h3><p id="storageInfo">Checking…</p><button class="btn" id="persistBtn">Keep my songs safe</button></div>
+    <div class="card"><h3>Library</h3><p>${songs.length} songs · ${groups.length} groups</p><button class="btn danger" id="clearAllBtn">Delete all songs and groups</button></div>
+    <div class="card"><h3>About</h3><p>My Music v1.1 · no ads, no tracking. Your songs stay on this phone and never upload anywhere.</p></div>`;
+}
+async function fillStorage(){
+  const el = $('storageInfo'); if(!el) return;
+  let txt = '';
+  try {
+    if(navigator.storage && navigator.storage.estimate){
+      const {usage, quota} = await navigator.storage.estimate();
+      txt = `Using ${(usage/1048576).toFixed(0)} MB of about ${(quota/1073741824).toFixed(1)} GB available.`;
+    }
+    const kept = navigator.storage && navigator.storage.persisted ? await navigator.storage.persisted() : false;
+    txt += kept ? ' <span class="ok">Songs are protected from auto-cleanup.</span>' : ' The phone may clear songs if storage runs low; tap below to protect them.';
+    if(kept && $('persistBtn')) $('persistBtn').style.display = 'none';
+  } catch(e){ txt = 'Storage info not available.'; }
+  el.innerHTML = txt;
 }
 
 // ---------- Sheet (bottom panel) ----------
@@ -325,6 +365,22 @@ $('view').addEventListener('click', async e => {
     case 'addBtn': $('filePicker').click(); break;
     case 'playAllBtn': startQueue(songs.map(s => s.id)); break;
     case 'backBtn': openGroupId = null; render(); break;
+    case 'installBtn': {
+      if(!installPrompt) return;
+      installPrompt.prompt();
+      const r = await installPrompt.userChoice; installPrompt = null;
+      toast(r.outcome === 'accepted' ? 'Installing…' : 'Install cancelled'); render(); break;
+    }
+    case 'persistBtn': {
+      const ok = navigator.storage && navigator.storage.persist ? await navigator.storage.persist() : false;
+      toast(ok ? 'Songs protected' : 'Install the app first, then try again'); fillStorage(); break;
+    }
+    case 'clearAllBtn': {
+      if(!confirm('Delete ALL songs and groups from this app? This cannot be undone.')) return;
+      audio.pause(); queue = []; qIndex = -1; $('nowTitle').textContent = 'Nothing playing';
+      await tx('songs','readwrite', s => s.clear()); await tx('groups','readwrite', s => s.clear());
+      songs = []; groups = []; render(); toast('Everything deleted'); break;
+    }
     case 'newGroupBtn': {
       const name = (prompt('Group name') || '').trim(); if(!name) return;
       const g = {id: uid(), name, songIds: []}; await put('groups', g); groups.push(g);
