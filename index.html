@@ -1,0 +1,358 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#14121f">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>My Music</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<style>
+  :root{--bg:#14121f;--card:#1f1c30;--card2:#2a2640;--text:#f2f0fa;--muted:#9b96b5;--accent:#8b7cff;--danger:#ff6b7a}
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--text);padding-bottom:calc(150px + env(safe-area-inset-bottom))}
+  header{position:sticky;top:0;z-index:5;background:var(--bg);padding:calc(14px + env(safe-area-inset-top)) 16px 8px}
+  h1{margin:0 0 10px;font-size:22px}
+  .tabs{display:flex;gap:8px}
+  .tab{flex:1;padding:10px;border:0;border-radius:12px;background:var(--card);color:var(--muted);font-size:15px;font-weight:600}
+  .tab.on{background:var(--accent);color:#fff}
+  main{padding:8px 16px}
+  .row{display:flex;gap:8px;margin:8px 0 12px}
+  .btn{border:0;border-radius:12px;padding:11px 14px;background:var(--card2);color:var(--text);font-size:15px;font-weight:600}
+  .btn.primary{background:var(--accent);color:#fff}
+  .btn.danger{background:transparent;color:var(--danger)}
+  .grow{flex:1}
+  input[type=search],input[type=text]{width:100%;padding:11px 12px;border-radius:12px;border:1px solid var(--card2);background:var(--card);color:var(--text);font-size:15px}
+  ul{list-style:none;margin:0;padding:0}
+  li.song,li.group{display:flex;align-items:center;gap:10px;padding:12px;margin-bottom:6px;background:var(--card);border-radius:12px}
+  li.song.playing{outline:2px solid var(--accent)}
+  .title{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:15px}
+  .sub{color:var(--muted);font-size:12px}
+  .icon{border:0;background:transparent;color:var(--muted);font-size:20px;padding:4px 8px}
+  .empty{color:var(--muted);text-align:center;padding:40px 10px;line-height:1.5}
+  .back{border:0;background:none;color:var(--accent);font-size:15px;padding:0 0 8px}
+  /* player */
+  #player{position:fixed;left:0;right:0;bottom:0;background:#1b1830;border-top:1px solid var(--card2);padding:10px 16px calc(10px + env(safe-area-inset-bottom));z-index:10}
+  #nowTitle{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .seek{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted);margin:6px 0}
+  .seek input{flex:1;accent-color:var(--accent)}
+  .ctrls{display:flex;justify-content:space-between;align-items:center}
+  .ctrls button{border:0;background:none;color:var(--text);font-size:24px;padding:4px 10px}
+  .ctrls .play{background:var(--accent);color:#fff;border-radius:50%;width:54px;height:54px;font-size:24px}
+  .ctrls .toggle{color:var(--muted);font-size:20px}
+  .ctrls .toggle.on{color:var(--accent)}
+  /* sheet */
+  #sheet{position:fixed;inset:0;background:rgba(0,0,0,.55);display:none;z-index:20;align-items:flex-end}
+  #sheet.show{display:flex}
+  .sheetBox{background:var(--card);width:100%;max-height:80vh;overflow:auto;border-radius:18px 18px 0 0;padding:16px 16px calc(16px + env(safe-area-inset-bottom))}
+  .sheetBox h3{margin:0 0 12px}
+  label.check{display:flex;align-items:center;gap:10px;padding:10px 4px;border-bottom:1px solid var(--card2)}
+  label.check input{width:20px;height:20px;accent-color:var(--accent)}
+  #toast{position:fixed;left:50%;bottom:170px;transform:translateX(-50%);background:var(--card2);padding:10px 16px;border-radius:20px;font-size:14px;display:none;z-index:30}
+</style>
+</head>
+<body>
+<header>
+  <h1>🎵 My Music</h1>
+  <div class="tabs">
+    <button class="tab on" data-tab="library">All Songs</button>
+    <button class="tab" data-tab="groups">Groups</button>
+  </div>
+</header>
+
+<main id="view"></main>
+
+<div id="player">
+  <div id="nowTitle">Nothing playing</div>
+  <div class="seek"><span id="cur">0:00</span><input id="seek" type="range" min="0" max="0" step="1" value="0"><span id="dur">0:00</span></div>
+  <div class="ctrls">
+    <button id="shuffleBtn" class="toggle" title="Shuffle">🔀</button>
+    <button id="prevBtn" title="Previous">⏮</button>
+    <button id="playBtn" class="play" title="Play">▶</button>
+    <button id="nextBtn" title="Next">⏭</button>
+    <button id="repeatBtn" class="toggle" title="Repeat">🔁</button>
+  </div>
+</div>
+
+<div id="sheet"><div class="sheetBox" id="sheetBox"></div></div>
+<div id="toast"></div>
+<input id="filePicker" type="file" accept="audio/*,.mp3,.m4a,.wav,.ogg,.aac,.flac" multiple hidden>
+<audio id="audio" preload="metadata"></audio>
+
+<script>
+// ---------- IndexedDB ----------
+const DB_NAME = 'my-music', DB_VER = 1;
+let db;
+function openDB(){
+  return new Promise((res, rej) => {
+    const r = indexedDB.open(DB_NAME, DB_VER);
+    r.onupgradeneeded = () => {
+      const d = r.result;
+      if(!d.objectStoreNames.contains('songs')) d.createObjectStore('songs', {keyPath:'id'});
+      if(!d.objectStoreNames.contains('groups')) d.createObjectStore('groups', {keyPath:'id'});
+    };
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => rej(r.error);
+  });
+}
+function tx(store, mode, fn){
+  return new Promise((res, rej) => {
+    const t = db.transaction(store, mode), s = t.objectStore(store);
+    const out = fn(s);
+    t.oncomplete = () => res(out && out.result !== undefined ? out.result : out);
+    t.onerror = () => rej(t.error);
+  });
+}
+const getAll = store => tx(store, 'readonly', s => s.getAll());
+const put = (store, v) => tx(store, 'readwrite', s => s.put(v));
+const del = (store, id) => tx(store, 'readwrite', s => s.delete(id));
+const getOne = (store, id) => tx(store, 'readonly', s => s.get(id));
+
+// ---------- State ----------
+let songs = [];   // metadata only: {id,name,size,added}
+let groups = [];  // {id,name,songIds:[]}
+let tab = 'library', openGroupId = null, search = '';
+let queue = [], qIndex = -1, shuffle = false, repeat = false, currentUrl = null;
+const $ = id => document.getElementById(id);
+const audio = $('audio');
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2,7);
+const esc = s => s.replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmt = t => { if(!isFinite(t)) return '0:00'; t = Math.floor(t); return Math.floor(t/60) + ':' + String(t%60).padStart(2,'0'); };
+function toast(msg){ const t = $('toast'); t.textContent = msg; t.style.display = 'block'; clearTimeout(t._h); t._h = setTimeout(() => t.style.display = 'none', 2000); }
+function songById(id){ return songs.find(s => s.id === id); }
+
+async function loadAll(){
+  const all = await getAll('songs');
+  songs = all.map(({id,name,size,added}) => ({id,name,size,added})).sort((a,b) => a.name.localeCompare(b.name));
+  groups = (await getAll('groups')).sort((a,b) => a.name.localeCompare(b.name));
+}
+
+// ---------- Rendering ----------
+function render(){
+  document.querySelectorAll('.tab').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
+  const v = $('view');
+  if(tab === 'library') v.innerHTML = libraryHTML();
+  else if(openGroupId) v.innerHTML = groupDetailHTML();
+  else v.innerHTML = groupsHTML();
+}
+function songRow(s, opts={}){
+  const playing = queue[qIndex] === s.id ? ' playing' : '';
+  return `<li class="song${playing}" data-play="${s.id}" data-ctx="${opts.ctx||'lib'}">
+    <div class="title">${esc(s.name)}<div class="sub">${(s.size/1048576).toFixed(1)} MB</div></div>
+    <button class="icon" data-menu="${s.id}" title="More">⋮</button></li>`;
+}
+function filtered(list){ const q = search.toLowerCase(); return q ? list.filter(s => s.name.toLowerCase().includes(q)) : list; }
+function libraryHTML(){
+  const list = filtered(songs);
+  return `<div class="row"><button class="btn primary grow" id="addBtn">＋ Add songs</button>
+      ${songs.length ? '<button class="btn" id="playAllBtn">▶ Play all</button>' : ''}</div>
+    ${songs.length ? `<input type="search" id="searchBox" placeholder="Search ${songs.length} songs" value="${esc(search)}">` : ''}
+    <ul style="margin-top:10px">${list.map(s => songRow(s)).join('')}</ul>
+    ${songs.length ? '' : '<div class="empty">No songs yet.<br>Tap <b>Add songs</b> and pick MP3 files from your phone.<br>They stay saved inside this app.</div>'}`;
+}
+function groupsHTML(){
+  return `<div class="row"><button class="btn primary grow" id="newGroupBtn">＋ New group</button></div>
+    <ul>${groups.map(g => `<li class="group" data-open="${g.id}"><div class="title">📁 ${esc(g.name)}<div class="sub">${g.songIds.filter(songById).length} songs</div></div><span class="sub">›</span></li>`).join('')}</ul>
+    ${groups.length ? '' : '<div class="empty">No groups yet.<br>Make one like "Bhajans" or "Workout" and put songs in it.</div>'}`;
+}
+function groupDetailHTML(){
+  const g = groups.find(x => x.id === openGroupId);
+  if(!g){ openGroupId = null; return groupsHTML(); }
+  const list = g.songIds.map(songById).filter(Boolean);
+  return `<button class="back" id="backBtn">‹ Groups</button>
+    <h2 style="margin:0 0 4px">${esc(g.name)}</h2><div class="sub">${list.length} songs</div>
+    <div class="row">
+      <button class="btn primary" id="playGroupBtn" ${list.length?'':'disabled'}>▶ Play</button>
+      <button class="btn grow" id="pickSongsBtn">＋ Add / remove songs</button>
+    </div>
+    <div class="row"><button class="btn" id="renameGroupBtn">Rename</button><button class="btn danger" id="deleteGroupBtn">Delete group</button></div>
+    <ul>${list.map(s => songRow(s, {ctx:'group'})).join('')}</ul>
+    ${list.length ? '' : '<div class="empty">This group is empty.<br>Tap <b>Add / remove songs</b>.</div>'}`;
+}
+
+// ---------- Sheet (bottom panel) ----------
+function openSheet(html){ $('sheetBox').innerHTML = html; $('sheet').classList.add('show'); }
+function closeSheet(){ $('sheet').classList.remove('show'); }
+$('sheet').addEventListener('click', e => { if(e.target.id === 'sheet') closeSheet(); });
+
+function songMenu(id){
+  const s = songById(id);
+  openSheet(`<h3>${esc(s.name)}</h3>
+    <p class="sub">Put in groups:</p>
+    ${groups.length ? groups.map(g => `<label class="check"><input type="checkbox" data-g="${g.id}" ${g.songIds.includes(id)?'checked':''}> ${esc(g.name)}</label>`).join('') : '<p class="sub">No groups yet — create one in the Groups tab.</p>'}
+    <div class="row" style="margin-top:14px"><button class="btn danger" id="delSongBtn">Delete song</button><span class="grow"></span><button class="btn primary" id="doneBtn">Done</button></div>`);
+  $('sheetBox').onchange = async e => {
+    const g = groups.find(x => x.id === e.target.dataset.g); if(!g) return;
+    g.songIds = e.target.checked ? [...new Set([...g.songIds, id])] : g.songIds.filter(x => x !== id);
+    await put('groups', g);
+  };
+  $('doneBtn').onclick = () => { closeSheet(); render(); };
+  $('delSongBtn').onclick = async () => {
+    if(!confirm('Delete "' + s.name + '" from the app?')) return;
+    await del('songs', id);
+    for(const g of groups){ if(g.songIds.includes(id)){ g.songIds = g.songIds.filter(x => x !== id); await put('groups', g); } }
+    songs = songs.filter(x => x.id !== id);
+    const wasCurrent = queue[qIndex] === id;
+    const pos = queue.indexOf(id);
+    if(pos > -1){ queue.splice(pos,1); if(pos < qIndex) qIndex--; }
+    if(wasCurrent){ audio.pause(); if(queue.length){ qIndex = Math.min(qIndex, queue.length-1); playIndex(qIndex); } else { qIndex = -1; $('nowTitle').textContent = 'Nothing playing'; setPlayIcon(); } }
+    closeSheet(); render(); toast('Deleted');
+  };
+}
+function pickSongsForGroup(g){
+  if(!songs.length){ toast('Add songs in All Songs first'); return; }
+  openSheet(`<h3>Songs in "${esc(g.name)}"</h3>
+    <input type="search" id="pickSearch" placeholder="Search">
+    <div id="pickList">${songs.map(s => `<label class="check" data-name="${esc(s.name.toLowerCase())}"><input type="checkbox" data-s="${s.id}" ${g.songIds.includes(s.id)?'checked':''}> <span class="title">${esc(s.name)}</span></label>`).join('')}</div>
+    <div class="row" style="margin-top:14px"><span class="grow"></span><button class="btn primary" id="doneBtn">Done</button></div>`);
+  $('pickSearch').oninput = e => { const q = e.target.value.toLowerCase(); document.querySelectorAll('#pickList label').forEach(l => l.style.display = l.dataset.name.includes(q) ? '' : 'none'); };
+  $('doneBtn').onclick = async () => {
+    const checked = [...document.querySelectorAll('#pickList input:checked')].map(i => i.dataset.s);
+    const keep = g.songIds.filter(id => checked.includes(id));
+    g.songIds = [...keep, ...checked.filter(id => !keep.includes(id))];
+    await put('groups', g); closeSheet(); render();
+  };
+}
+
+// ---------- Adding songs ----------
+$('filePicker').addEventListener('change', async e => {
+  const files = [...e.target.files]; e.target.value = '';
+  if(!files.length) return;
+  let added = 0, skipped = 0;
+  toast('Adding ' + files.length + ' song(s)…');
+  for(const f of files){
+    const name = f.name.replace(/\.[^.]+$/, '');
+    if(songs.some(s => s.name === name && s.size === f.size)){ skipped++; continue; }
+    const rec = {id: uid(), name, size: f.size, added: Date.now(), type: f.type || 'audio/mpeg', blob: f};
+    try { await put('songs', rec); songs.push({id:rec.id, name, size:f.size, added:rec.added}); added++; }
+    catch(err){ toast('Phone storage is full'); break; }
+  }
+  songs.sort((a,b) => a.name.localeCompare(b.name));
+  if(navigator.storage && navigator.storage.persist) navigator.storage.persist();
+  render(); toast(`Added ${added}` + (skipped ? `, skipped ${skipped} duplicate(s)` : ''));
+});
+
+// ---------- Playback ----------
+async function playIndex(i){
+  if(i < 0 || i >= queue.length) return;
+  qIndex = i;
+  const rec = await getOne('songs', queue[i]);
+  if(!rec){ queue.splice(i,1); return playIndex(Math.min(i, queue.length-1)); }
+  if(currentUrl) URL.revokeObjectURL(currentUrl);
+  currentUrl = URL.createObjectURL(rec.blob);
+  audio.src = currentUrl;
+  try { await audio.play(); } catch(e){}
+  $('nowTitle').textContent = rec.name;
+  if('mediaSession' in navigator){
+    navigator.mediaSession.metadata = new MediaMetadata({title: rec.name, artist: 'My Music', artwork:[{src:'icons/icon-512.png', sizes:'512x512', type:'image/png'}]});
+  }
+  render();
+}
+function startQueue(ids, startId){
+  if(!ids.length) return;
+  queue = [...ids];
+  if(shuffle){
+    for(let i = queue.length-1; i > 0; i--){ const j = Math.floor(Math.random()*(i+1)); [queue[i],queue[j]] = [queue[j],queue[i]]; }
+    if(startId){ queue = [startId, ...queue.filter(x => x !== startId)]; }
+    playIndex(0);
+  } else playIndex(startId ? queue.indexOf(startId) : 0);
+}
+function next(auto){
+  if(!queue.length) return;
+  if(qIndex < queue.length-1) playIndex(qIndex+1);
+  else if(repeat || !auto) playIndex(0);
+  else { setPlayIcon(); }
+}
+function prev(){
+  if(audio.currentTime > 3 || qIndex <= 0){ audio.currentTime = 0; return; }
+  playIndex(qIndex-1);
+}
+function setPlayIcon(){ $('playBtn').textContent = audio.paused ? '▶' : '⏸'; }
+$('playBtn').onclick = () => {
+  if(qIndex < 0){ if(songs.length) startQueue(songs.map(s => s.id)); return; }
+  audio.paused ? audio.play() : audio.pause();
+};
+$('nextBtn').onclick = () => next(false);
+$('prevBtn').onclick = prev;
+$('shuffleBtn').onclick = () => { shuffle = !shuffle; $('shuffleBtn').classList.toggle('on', shuffle); savePrefs(); toast(shuffle ? 'Shuffle on' : 'Shuffle off'); };
+$('repeatBtn').onclick = () => { repeat = !repeat; $('repeatBtn').classList.toggle('on', repeat); savePrefs(); toast(repeat ? 'Repeat on' : 'Repeat off'); };
+audio.addEventListener('play', setPlayIcon);
+audio.addEventListener('pause', setPlayIcon);
+audio.addEventListener('ended', () => next(true));
+audio.addEventListener('loadedmetadata', () => { $('seek').max = Math.floor(audio.duration) || 0; $('dur').textContent = fmt(audio.duration); });
+audio.addEventListener('timeupdate', () => {
+  if(!$('seek')._drag) $('seek').value = Math.floor(audio.currentTime);
+  $('cur').textContent = fmt(audio.currentTime);
+  if('mediaSession' in navigator && navigator.mediaSession.setPositionState && isFinite(audio.duration)){
+    try { navigator.mediaSession.setPositionState({duration: audio.duration, position: audio.currentTime, playbackRate: 1}); } catch(e){}
+  }
+});
+$('seek').addEventListener('input', () => { $('seek')._drag = true; $('cur').textContent = fmt($('seek').value); });
+$('seek').addEventListener('change', () => { audio.currentTime = Number($('seek').value); $('seek')._drag = false; });
+if('mediaSession' in navigator){
+  const ms = navigator.mediaSession;
+  ms.setActionHandler('play', () => audio.play());
+  ms.setActionHandler('pause', () => audio.pause());
+  ms.setActionHandler('previoustrack', prev);
+  ms.setActionHandler('nexttrack', () => next(false));
+  try { ms.setActionHandler('seekto', d => { audio.currentTime = d.seekTime; }); } catch(e){}
+}
+function savePrefs(){ try { localStorage.setItem('mm-prefs', JSON.stringify({shuffle, repeat})); } catch(e){} }
+function loadPrefs(){ try { const p = JSON.parse(localStorage.getItem('mm-prefs') || '{}'); shuffle = !!p.shuffle; repeat = !!p.repeat; } catch(e){}
+  $('shuffleBtn').classList.toggle('on', shuffle); $('repeatBtn').classList.toggle('on', repeat); }
+
+// ---------- Clicks ----------
+document.querySelector('.tabs').addEventListener('click', e => {
+  const b = e.target.closest('.tab'); if(!b) return;
+  tab = b.dataset.tab; openGroupId = null; render(); window.scrollTo(0,0);
+});
+$('view').addEventListener('input', e => {
+  if(e.target.id === 'searchBox'){ search = e.target.value; const pos = e.target.selectionStart; render(); const sb = $('searchBox'); sb.focus(); sb.setSelectionRange(pos,pos); }
+});
+$('view').addEventListener('click', async e => {
+  const t = e.target;
+  const menu = t.closest('[data-menu]'); if(menu){ songMenu(menu.dataset.menu); return; }
+  const row = t.closest('[data-play]');
+  if(row){
+    const ids = row.dataset.ctx === 'group' ? groups.find(g => g.id === openGroupId).songIds.filter(songById) : filtered(songs).map(s => s.id);
+    startQueue(ids, row.dataset.play); return;
+  }
+  const grp = t.closest('[data-open]'); if(grp){ openGroupId = grp.dataset.open; render(); window.scrollTo(0,0); return; }
+  switch(t.id){
+    case 'addBtn': $('filePicker').click(); break;
+    case 'playAllBtn': startQueue(songs.map(s => s.id)); break;
+    case 'backBtn': openGroupId = null; render(); break;
+    case 'newGroupBtn': {
+      const name = (prompt('Group name') || '').trim(); if(!name) return;
+      const g = {id: uid(), name, songIds: []}; await put('groups', g); groups.push(g);
+      groups.sort((a,b) => a.name.localeCompare(b.name)); openGroupId = g.id; render(); pickSongsForGroup(g); break;
+    }
+    case 'playGroupBtn': { const g = groups.find(x => x.id === openGroupId); startQueue(g.songIds.filter(songById)); break; }
+    case 'pickSongsBtn': pickSongsForGroup(groups.find(x => x.id === openGroupId)); break;
+    case 'renameGroupBtn': {
+      const g = groups.find(x => x.id === openGroupId);
+      const name = (prompt('New name', g.name) || '').trim(); if(!name) return;
+      g.name = name; await put('groups', g); render(); break;
+    }
+    case 'deleteGroupBtn': {
+      const g = groups.find(x => x.id === openGroupId);
+      if(!confirm('Delete group "' + g.name + '"? Songs stay in All Songs.')) return;
+      await del('groups', g.id); groups = groups.filter(x => x.id !== g.id); openGroupId = null; render(); break;
+    }
+  }
+});
+
+// ---------- Start ----------
+(async () => {
+  db = await openDB();
+  await loadAll();
+  loadPrefs();
+  render();
+  if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
+})();
+</script>
+</body>
+</html>
